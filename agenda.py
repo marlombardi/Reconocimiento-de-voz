@@ -177,7 +177,8 @@ def create():
 def voice_calendar(text, request_id):
     """Constrained grammar: no inferred person, date, or time."""
     s = normalizar(text)
-    kind = "meet" if re.search(r"\b(meet|mit|reunion|videollamada)\b", s) else "reminder" if re.search(r"\b(recordatorio|recordame|recordar|recuerdame|agenda|agendar)\b", s) else None
+    reminder_words = r"recordatorios?|recordame|recordarme|recordar|recorda|recuerdame|recuerdeme|recuerda|acordame|avisame|agenda|agendar|agendame"
+    kind = "meet" if re.search(r"\b(meet|mit|reunion|videollamada)\b", s) else "reminder" if re.search(r"\b(" + reminder_words + r")\b", s) else None
     if not kind:
         return None
     if not configured():
@@ -187,10 +188,10 @@ def voice_calendar(text, request_id):
     if kind == "meet" and len(found) != 1:
         return "MESSAGE|0|INDICA UN CONTACTO"
     now = datetime.now(TZ)
-    if re.search(r"\bmanana\b", s):
-        day = (now + timedelta(days=1)).date()
-    elif re.search(r"\bhoy\b", s):
+    if re.search(r"\bhoy\b", s):
         day = now.date()
+    elif re.search(r"(?<!de la )(?<!por la )\bmanana\b", s):
+        day = (now + timedelta(days=1)).date()
     else:
         m = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b", s)
         if not m:
@@ -217,7 +218,9 @@ def voice_calendar(text, request_id):
     except ValueError:
         return "MESSAGE|0|HORA INVALIDA"
     duration = re.search(r"(?:durante|por)\s+(\d{1,3})\s+minutos?", s)
-    title = "Sesión de estudio" if kind == "meet" else re.sub(r"^.*?\b(recordatorio|recordame|recordar|recuerdame|agendar|agenda)\b\s*(?:de\s+)?", "", text, flags=re.I)
+    reminder_verb = next((m for m in re.finditer(r"\w+", text) if re.fullmatch(reminder_words, normalizar(m[0]))), None)
+    title = "Sesión de estudio" if kind == "meet" else text[reminder_verb.end():].strip() if reminder_verb else text
+    title = re.sub(r"^(?:de|para|que)\s+", "", title, flags=re.I)
     title = re.split(r"\b(?:hoy|mañana|manana|a las?)\b", title, flags=re.I)[0].strip(" .,:") or "Repaso de estudio"
     create_event({"id": request_id, "kind": kind, "title": title[:150], "start": start.isoformat(), "duration": int(duration[1]) if duration else 45 if kind == "meet" else 15,
                   "reminder_minutes": 10 if kind == "meet" else 0, "contact_ids": [found[0]["id"]] if found else []})

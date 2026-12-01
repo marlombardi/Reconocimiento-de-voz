@@ -73,5 +73,25 @@ class AgendaTests(unittest.TestCase):
             a.create_event(p)
             self.assertNotIn("attendees", send.call_args.kwargs["json"])
             self.assertNotIn("conferenceData", send.call_args.kwargs["json"])
+    def test_exact_reported_reminder_and_variants(self):
+        for phrase in ["Recordame repasar Anatomía mañana a las 18",
+                       "Recuérdame repasar Anatomía mañana a las 18",
+                       "Recordarme repasar Anatomía mañana a las 18",
+                       "Crear un recordatorio para repasar Anatomía mañana a las 18",
+                       "Avisame repasar Anatomía mañana a las 18"]:
+            with self.subTest(phrase=phrase), patch.object(a, "create_event", return_value={}) as create:
+                self.assertEqual(a.voice_calendar(phrase, "d"*32), "MESSAGE|0|RECORDATORIO CREADO")
+                p = create.call_args.args[0]
+                self.assertEqual(p["kind"], "reminder")
+                self.assertEqual(p["title"], "repasar Anatomía")
+                self.assertIn("T18:00:00-03:00", p["start"])
+                self.assertEqual(p["contact_ids"], [])
+    def test_morning_is_a_time_of_day_not_tomorrow(self):
+        with patch.object(a, "create_event", return_value={}) as create:
+            a.voice_calendar("Recordame repasar Anatomía hoy a las ocho de la mañana", "e"*32)
+            self.assertTrue(create.call_args.args[0]["start"].startswith(datetime.now(a.TZ).date().isoformat()))
+        with patch.object(a, "create_event") as create:
+            self.assertEqual(a.voice_calendar("Recordame repasar a las ocho de la mañana", "e"*32), "MESSAGE|0|DECIME HOY O MANANA")
+            create.assert_not_called()
 
 if __name__ == "__main__": unittest.main()

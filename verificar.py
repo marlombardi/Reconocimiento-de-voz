@@ -6,6 +6,7 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 os.environ.pop("WHISPER_MODEL_PATH", None)
 from types import SimpleNamespace
+from unittest.mock import patch
 import numpy as np
 import server_voz as s
 
@@ -17,10 +18,12 @@ class Control:
         return iter([SimpleNamespace(text=self.frase)]), None
 
 cliente = s.app.test_client()
-assert cliente.get("/health").json["version"] == "estudio-v6"
+assert cliente.get("/health").json["version"] == "estudio-v7"
+assert cliente.get("/command/last").status_code == 401
 assert cliente.post("/command", data=bytes(32000)).status_code == 401
 assert cliente.post("/command", headers={"X-Device-Token": "incorrecta"}, data=bytes(32000)).status_code == 401
 headers = {"X-Device-Token": os.environ["POMODORO_TOKEN"]}
+assert cliente.get("/command/last", headers=headers).json == {"available": False}
 def post(datos, tipo="application/octet-stream"):
     return cliente.post("/command", headers=headers, data=datos, content_type=tipo)
 assert post(bytes(32000), "audio/wav").status_code == 415
@@ -44,11 +47,20 @@ try:
         ("Reanudar", "RESUME|0|"),
         ("Descansar diez minutos", "BREAK|10|"),
         ("Cuánto falta", "STATUS|0|"),
+        ("Iniciar estudio de Anatomía", "FREE|0|ANATOMIA"),
+        ("Estudiar Fisiología", "FREE|0|FISIOLOGIA"),
+        ("Finalizar estudio", "STOP|0|"),
+        ("Cuánto tiempo llevo", "STATUS|0|"),
     ]:
         control.frase = frase
         r = post(pcm.tobytes())
         assert r.status_code == 200 and r.text == esperado, (frase, r.text)
         assert r.headers["Cache-Control"] == "no-store"
+        diagnostic = cliente.get("/command/last", headers=headers)
+        assert diagnostic.status_code == 200 and diagnostic.json["transcript"] == frase
+        assert diagnostic.json["result"] == esperado
+    with patch.object(s.time, "time", return_value=s.ultima_voz["captured_at"] + 601):
+        assert cliente.get("/command/last", headers=headers).json == {"available": False}
     class Fallo:
         def transcribe(self, *a, **kw):
             raise RuntimeError("prueba controlada")

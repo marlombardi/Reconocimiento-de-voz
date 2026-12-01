@@ -22,13 +22,15 @@ def tiempo_minutos(s: str, defecto: int) -> int:
 
 def interpretar(frase: str) -> str:
     s = normalizar(frase)
+    if re.search(r"\b(finalizar|finaliza|finalizame|terminar|termina|cerrar sesion|fin de estudio)\b", s):
+        return "STOP|0|"
     # Antes de START: "empezar de nuevo" debe reiniciar la sesion existente.
     if re.search(
         r"\b(reinicia|reiniciar|reinicie|reiniciame|reset|resetear|resetea|reseteame|"
         r"volver a empezar|empezar de nuevo|comenzar de nuevo|volver al inicio)\b", s
     ):
         return "RESET|0|"
-    if re.search(r"\b(cuanto falta|tiempo restante|que tiempo queda|cuantos minutos quedan)\b", s):
+    if re.search(r"\b(cuanto falta|cuanto tiempo falta|cuanto llevo|cuanto tiempo llevo|tiempo de estudio|tiempo restante|que tiempo queda|cuantos minutos quedan)\b", s):
         return "STATUS|0|"
     if re.search(r"\b(pausa|pausar|detene|detener|parar|frenar)\b", s):
         return "PAUSE|0|"
@@ -37,13 +39,23 @@ def interpretar(frase: str) -> str:
     if re.search(r"\b(descanso|descansar|recreo)\b", s):
         minutos = tiempo_minutos(s, 5)
         return f"BREAK|{minutos}|" if 1 <= minutos <= 60 else "UNKNOWN|0|"
-    if re.search(r"\b(empeza|empezar|empieza|inicia|iniciar|arranca|arrancar|estudiar|estudio|pone|poner|programa)\b", s):
-        minutos = tiempo_minutos(s, 25)
-        if not 1 <= minutos <= 180:
-            return "UNKNOWN|0|"
+    if re.search(r"\b(empeza|empezar|empieza|inicia|iniciar|arranca|arrancar|estudiar|estudio|pone|poner|programa|cronometro)\b", s):
         materias = ["anatomia", "fisiologia", "farmacologia", "patologia",
                     "histologia", "embriologia", "bioquimica", "microbiologia",
                     "cardiologia", "neurologia", "medicina", "inmunologia"]
-        materia = next((x.upper() for x in materias if x in s), "ESTUDIO")
+        materia = next((x.upper() for x in materias if re.search(r"\b" + x + r"\b", s)), "ESTUDIO")
+        libre = bool(re.search(r"\b(libre|sin limite|sin temporizador|cronometro)\b", s))
+        estudio_sin_duracion = bool(re.search(r"\b(estudiar|estudio)\b", s)) and tiempo_minutos(s, 0) == 0
+        if (libre or estudio_sin_duracion) and not re.search(r"\b(pomodoro|temporizador)\b", s.replace("sin temporizador", "")):
+            # Free study may use other subjects, without reducing them to ESTUDIO.
+            match = re.search(r"\b(?:estudio(?:\s+libre)?|estudiar|cronometro)(?:\s+(?:de|sobre))?\s+(.+?)(?=\s+sin (?:limite|temporizador)\b|$)", s)
+            if match:
+                nombre = re.sub(r"[^a-z0-9 -]", "", match[1]).strip()
+                if nombre and nombre not in ("libre", "sin limite", "sin temporizador"):
+                    materia = nombre[:18].upper()
+            return f"FREE|0|{materia}"
+        minutos = tiempo_minutos(s, 25)
+        if not 1 <= minutos <= 180:
+            return "UNKNOWN|0|"
         return f"START|{minutos}|{materia}"
     return "UNKNOWN|0|"

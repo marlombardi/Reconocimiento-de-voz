@@ -19,6 +19,13 @@ if len(TOKEN) < 32 or not TOKEN.isascii():
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 400_000
 app.register_blueprint(bp)
+# Temporary, authenticated diagnostic. Never persist audio or transcriptions.
+ultima_voz = {}
+
+def recordar_diagnostico(frase, resultado, detalle=None):
+    global ultima_voz
+    ultima_voz = {"captured_at": time.time(), "transcript": frase[:512],
+                  "result": resultado, "detail": detalle}
 
 @app.before_request
 def autorizar():
@@ -53,7 +60,15 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v6"}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7"}
+
+
+@app.get("/command/last")
+def diagnostico_voz():
+    snapshot = ultima_voz
+    if not snapshot or time.time() - snapshot["captured_at"] > 600:
+        return {"available": False}, 200, {"Cache-Control": "no-store"}
+    return {"available": True, **snapshot}, 200, {"Cache-Control": "no-store"}
 
 
 @app.post("/command")
@@ -68,14 +83,23 @@ def command():
     audio = np.frombuffer(datos, dtype="<i2").astype(np.float32) / 32768.0
     pico = float(np.max(np.abs(audio)))
     if pico < 0.001:
+        recordar_diagnostico("", "UNKNOWN|0|", "silencio")
         return texto("UNKNOWN|0|")
     audio *= min(8.0, 0.7 / pico)
+    frase = ""
     try:
         segmentos, _ = model.transcribe(
             audio, language="es", beam_size=2,
             condition_on_previous_text=False, vad_filter=False,
-            initial_prompt=("Comandos cortos: empezar, pausar, reanudar, reiniciar contador, "
-                            "descansar, estudiar anatomia, fisiologia, farmacologia, 25 o 45 minutos."),
+            initial_prompt=("Asistente de estudio en español de Argentina. "
+                            "Estudiar Anatomía 45 minutos. Pausar. Reanudar. Reiniciar contador. "
+                            "Iniciar estudio de Anatomía. Estudio libre de Fisiología. "
+                            "Finalizar estudio. Cuánto tiempo llevo. "
+                            "Descansar diez minutos. Cuánto estudié hoy. "
+                            "Recordame repasar Anatomía mañana a las 18. "
+                            "Recuérdame estudiar Fisiología hoy a las veinte. "
+                            "Crear un recordatorio para repasar Farmacología mañana a las 19. "
+                            "Agendar un repaso. Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
         )
         frase = " ".join(s.text.strip() for s in segmentos).strip()
         rid = request.headers.get("X-Request-Id", "")
@@ -86,12 +110,15 @@ def command():
             ms = store("summary", day=datetime.now(TZ).date().isoformat())["today"]["ms"]
             resultado = f"MESSAGE|0|HOY {int(ms)//60000} MIN"
         resultado = resultado or interpretar(frase)
+        recordar_diagnostico(frase, resultado)
         print(f"PCM {len(datos)} bytes, {time.monotonic()-inicio:.2f} s -> {resultado}", flush=True)
         return texto(resultado)
     except ValueError as exc:
+        recordar_diagnostico(frase, "MESSAGE|0|REVISAR PAGINA WEB", str(exc)[:240])
         print(f"Comando no ejecutado: {type(exc).__name__}", flush=True)
         return texto("MESSAGE|0|REVISAR PAGINA WEB")
     except Exception as exc:
+        recordar_diagnostico(frase, "ERROR|0|TRANSCRIPCION", type(exc).__name__)
         print(f"Transcripcion fallo: {type(exc).__name__}", flush=True)
         return texto("ERROR|0|TRANSCRIPCION", 500)
 
