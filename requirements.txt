@@ -6,3 +6,5 @@ requests>=2.32.4,<3
 google-auth>=2.40,<3
 google-auth-oauthlib>=1.2.2,<2
 cryptography>=46,<48
+tzdata>=2025.2
+
