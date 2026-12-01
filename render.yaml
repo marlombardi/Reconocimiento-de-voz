@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: pomodoro-voz-prueba
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: POMODORO_TOKEN
+        generateValue: true

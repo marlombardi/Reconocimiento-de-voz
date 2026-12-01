@@ -1,0 +1,59 @@
+"""Comprueba contrato del servicio sin abrir puertos ni modificar V4."""
+import os
+import secrets
+os.environ["POMODORO_TOKEN"] = secrets.token_hex(32)
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+os.environ.pop("WHISPER_MODEL_PATH", None)
+from types import SimpleNamespace
+import numpy as np
+import server_voz as s
+
+class Control:
+    frase = ""
+    def transcribe(self, audio, **kw):
+        assert audio.shape == (16000,) and audio.dtype == np.float32
+        assert kw["language"] == "es"
+        return iter([SimpleNamespace(text=self.frase)]), None
+
+cliente = s.app.test_client()
+assert cliente.get("/health").json["version"] == "nube-prueba"
+assert cliente.post("/command", data=bytes(32000)).status_code == 401
+assert cliente.post("/command", headers={"X-Device-Token": "incorrecta"}, data=bytes(32000)).status_code == 401
+headers = {"X-Device-Token": os.environ["POMODORO_TOKEN"]}
+def post(datos, tipo="application/octet-stream"):
+    return cliente.post("/command", headers=headers, data=datos, content_type=tipo)
+assert post(bytes(32000), "audio/wav").status_code == 415
+assert post(bytes(100)).status_code == 400
+assert post(bytes(32001)).status_code == 400
+assert post(bytes(160002)).status_code == 413
+silencio = post(bytes(32000))
+assert silencio.status_code == 200 and silencio.text == "UNKNOWN|0|"
+control = Control()
+modelo_real = s.model
+pcm = np.zeros(16000, dtype="<i2")
+pcm[0] = 3000
+s.model = control
+try:
+    for frase, esperado in [
+        ("Estudiar Anatomía 45 minutos", "START|45|ANATOMIA"),
+        ("Reiniciar contador", "RESET|0|"),
+        ("Empezar de nuevo", "RESET|0|"),
+        ("Pausar", "PAUSE|0|"),
+        ("Reanudar", "RESUME|0|"),
+        ("Descansar diez minutos", "BREAK|10|"),
+        ("Cuánto falta", "STATUS|0|"),
+    ]:
+        control.frase = frase
+        r = post(pcm.tobytes())
+        assert r.status_code == 200 and r.text == esperado, (frase, r.text)
+        assert r.headers["Cache-Control"] == "no-store"
+    class Fallo:
+        def transcribe(self, *a, **kw):
+            raise RuntimeError("prueba controlada")
+    s.model = Fallo()
+    assert post(pcm.tobytes()).status_code == 500
+finally:
+    s.model = modelo_real
+print("OK: modelo real base/int8 cargado; auth, PCM, limites, comandos y error controlado.")
+print("Falta validar Docker/Render, consumo de memoria y latencia en el plan gratuito.")
