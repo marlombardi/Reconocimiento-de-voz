@@ -2,18 +2,43 @@
 import hmac
 import os
 import time
+import re
+import secrets
 
 import numpy as np
 from flask import Flask, Response, request
 from faster_whisper import WhisperModel
-from comandos import interpretar
+from comandos import interpretar, normalizar
+from agenda import bp, voice_calendar, store, TZ
+from datetime import datetime
 
 TOKEN = os.environ.get("POMODORO_TOKEN", "")
 if len(TOKEN) < 32 or not TOKEN.isascii():
     raise RuntimeError("Configurar POMODORO_TOKEN: al menos 32 caracteres ASCII.")
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 160_000
+app.config["MAX_CONTENT_LENGTH"] = 400_000
+app.register_blueprint(bp)
+
+@app.before_request
+def autorizar():
+    if request.path in ("/health", "/google/callback"):
+        return None
+    enviado = request.headers.get("X-Device-Token", "")
+    if not enviado.isascii() or not hmac.compare_digest(enviado, TOKEN):
+        return {"error": "No autorizado"}, 401
+
+@app.errorhandler(ValueError)
+def valor_invalido(exc):
+    return {"error": str(exc)}, 400
+
+@app.errorhandler(Exception)
+def inesperado(exc):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(exc, HTTPException):
+        return {"error": exc.description}, exc.code
+    print(f"Solicitud fallo: {type(exc).__name__}", flush=True)
+    return {"error": "No se pudo completar la operación; intentá desde la página"}, 503
 
 modelo = os.environ.get("WHISPER_MODEL_PATH") or "base"
 print("Cargando Whisper base, CPU int8, un hilo...", flush=True)
@@ -28,18 +53,15 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "nube-prueba"}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v6"}
 
 
 @app.post("/command")
 def command():
-    enviado = request.headers.get("X-Device-Token", "")
-    if not enviado.isascii() or not hmac.compare_digest(enviado, TOKEN):
-        return texto("ERROR|0|NO AUTORIZADO", 401)
     if request.mimetype != "application/octet-stream":
         return texto("ERROR|0|TIPO DE AUDIO", 415)
     datos = request.get_data()
-    if len(datos) < 10_000 or len(datos) % 2:
+    if len(datos) < 10_000 or len(datos) > 384_000 or len(datos) % 2:
         return texto("ERROR|0|AUDIO INVALIDO", 400)
 
     inicio = time.monotonic()
@@ -56,9 +78,19 @@ def command():
                             "descansar, estudiar anatomia, fisiologia, farmacologia, 25 o 45 minutos."),
         )
         frase = " ".join(s.text.strip() for s in segmentos).strip()
-        resultado = interpretar(frase)
+        rid = request.headers.get("X-Request-Id", "")
+        if not re.fullmatch(r"[a-f0-9]{32,64}", rid):
+            rid = secrets.token_hex(16)
+        resultado = voice_calendar(frase, rid)
+        if resultado is None and re.search(r"cuanto.*(?:estudie|estudiado).*hoy", normalizar(frase)):
+            ms = store("summary", day=datetime.now(TZ).date().isoformat())["today"]["ms"]
+            resultado = f"MESSAGE|0|HOY {int(ms)//60000} MIN"
+        resultado = resultado or interpretar(frase)
         print(f"PCM {len(datos)} bytes, {time.monotonic()-inicio:.2f} s -> {resultado}", flush=True)
         return texto(resultado)
+    except ValueError as exc:
+        print(f"Comando no ejecutado: {type(exc).__name__}", flush=True)
+        return texto("MESSAGE|0|REVISAR PAGINA WEB")
     except Exception as exc:
         print(f"Transcripcion fallo: {type(exc).__name__}", flush=True)
         return texto("ERROR|0|TRANSCRIPCION", 500)

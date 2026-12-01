@@ -14,7 +14,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # Modelo incluido en la imagen: evita descargarlo cada vez que despierta.
 RUN python -c "from faster_whisper import download_model; download_model('base', output_dir='/opt/whisper-base')"
-COPY server_voz.py comandos.py gunicorn.conf.py ./
+COPY server_voz.py comandos.py agenda.py gunicorn.conf.py ./
 RUN useradd --create-home pomodoro
 USER pomodoro
 EXPOSE 10000

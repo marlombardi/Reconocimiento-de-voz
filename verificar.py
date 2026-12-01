@@ -17,7 +17,7 @@ class Control:
         return iter([SimpleNamespace(text=self.frase)]), None
 
 cliente = s.app.test_client()
-assert cliente.get("/health").json["version"] == "nube-prueba"
+assert cliente.get("/health").json["version"] == "estudio-v6"
 assert cliente.post("/command", data=bytes(32000)).status_code == 401
 assert cliente.post("/command", headers={"X-Device-Token": "incorrecta"}, data=bytes(32000)).status_code == 401
 headers = {"X-Device-Token": os.environ["POMODORO_TOKEN"]}
@@ -26,7 +26,8 @@ def post(datos, tipo="application/octet-stream"):
 assert post(bytes(32000), "audio/wav").status_code == 415
 assert post(bytes(100)).status_code == 400
 assert post(bytes(32001)).status_code == 400
-assert post(bytes(160002)).status_code == 413
+assert post(bytes(384002)).status_code == 400
+assert post(bytes(400002)).status_code == 413
 silencio = post(bytes(32000))
 assert silencio.status_code == 200 and silencio.text == "UNKNOWN|0|"
 control = Control()

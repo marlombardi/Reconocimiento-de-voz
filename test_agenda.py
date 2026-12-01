@@ -1,0 +1,77 @@
+import os
+import unittest
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import agenda as a
+
+class AgendaTests(unittest.TestCase):
+    def setUp(self):
+        self.contacts = [{"id": "ana-id", "alias": "ana", "email": "ana@example.invalid", "name": "Ana"}]
+        self.rows = {}
+        self.calls = []
+        self.patches = [patch.object(a, "store", self.store), patch.object(a, "credentials", return_value=SimpleNamespace(token="test-only")), patch.object(a, "configured", return_value=True)]
+        for p in self.patches: p.start()
+    def tearDown(self):
+        for p in reversed(self.patches): p.stop()
+    def store(self, op, **kw):
+        if op == "contacts": return {"contacts": self.contacts}
+        if op == "claim_action":
+            created = kw["id"] not in self.rows
+            if created:
+                import json
+                self.rows[kw["id"]] = {**kw, "status": "processing", "payload": json.dumps(kw["payload"])}
+            return {"created": created, "action": self.rows[kw["id"]]}
+        if op == "update_action":
+            import json
+            self.rows[kw["id"]].update(status=kw["status"], result=json.dumps(kw["result"]))
+            return {"ok": True}
+        raise AssertionError(op)
+    def event(self):
+        return {"id": "a"*32, "kind": "meet", "title": "Estudiar", "start": (datetime.now(a.TZ)+timedelta(days=2)).replace(microsecond=0).isoformat(), "duration": 45, "reminder_minutes": 10, "contact_ids": ["ana-id"]}
+    def test_insert_and_retry_invites_once(self):
+        p = self.event()
+        with patch.object(a.requests, "post", return_value=SimpleNamespace(ok=True, json=lambda: {"htmlLink": "https://example.invalid/event", "hangoutLink": "https://example.invalid/meet"})) as send:
+            first = a.create_event(p)
+            self.assertEqual(a.create_event(p), first)
+            self.assertEqual(send.call_count, 1)
+            args = send.call_args.kwargs
+            self.assertEqual(args["params"], {"conferenceDataVersion": 1, "sendUpdates": "all"})
+            self.assertEqual(args["json"]["attendees"], [{"email": "ana@example.invalid"}])
+    def test_uncertain_retry_only_reads(self):
+        p = self.event()
+        with patch.object(a.requests, "post", side_effect=a.requests.Timeout), patch.object(a.requests, "get", return_value=SimpleNamespace(ok=False)):
+            with self.assertRaises(ValueError): a.create_event(p)
+            self.assertEqual(self.rows[p["id"]]["status"], "uncertain")
+            with patch.object(a.requests, "post") as post:
+                with self.assertRaises(ValueError): a.create_event(p)
+                post.assert_not_called()
+    def test_missing_contact_never_sends(self):
+        p = self.event(); p["contact_ids"] = ["missing"]
+        with self.assertRaises(ValueError): a.create_event(p)
+        self.assertFalse(self.rows)
+    def test_naive_or_past_date_rejected(self):
+        for t in ["2030-01-01T10:00:00", "2020-01-01T10:00:00-03:00"]:
+            p = self.event(); p["start"] = t
+            with self.assertRaises(ValueError): a.create_event(p)
+    def test_voice_requires_details(self):
+        for phrase in ["Hacer un meet", "Hacer un meet con Ana", "Meet con Ana mañana", "Meet con desconocida mañana a las 18"]:
+            with patch.object(a, "create_event") as create:
+                self.assertTrue(a.voice_calendar(phrase, "b"*32).startswith("MESSAGE|0|"))
+                create.assert_not_called()
+    def test_voice_complete_and_pomodoro(self):
+        with patch.object(a, "create_event") as create:
+            self.assertEqual(a.voice_calendar("Hacer un meet con Ana mañana a las 18:30 durante 45 minutos", "b"*32), "MESSAGE|0|MEET CREADO")
+            p = create.call_args.args[0]
+            self.assertEqual(p["contact_ids"], ["ana-id"])
+            self.assertIn("18:30:00-03:00", p["start"])
+            self.assertIsNone(a.voice_calendar("Estudiar anatomía 45 minutos", "c"*32))
+    def test_reminder_without_invitation(self):
+        p = self.event(); p.update(kind="reminder", contact_ids=[])
+        with patch.object(a.requests, "post", return_value=SimpleNamespace(ok=True, json=lambda: {})) as send:
+            a.create_event(p)
+            self.assertNotIn("attendees", send.call_args.kwargs["json"])
+            self.assertNotIn("conferenceData", send.call_args.kwargs["json"])
+
+if __name__ == "__main__": unittest.main()
