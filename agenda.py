@@ -147,7 +147,7 @@ def create_event(raw):
             "end": {"dateTime": (datetime.fromisoformat(p["start"]) + timedelta(minutes=p["duration"])).isoformat(), "timeZone": "America/Buenos_Aires"},
             "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": p["reminder_minutes"]}]}}
     if p["kind"] == "meet":
-        body["attendees"] = [{"email": x["email"]} for x in contacts]
+        body["attendees"] = [{"email": email} for email in dict.fromkeys(x["email"].lower() for x in contacts)]
         body["conferenceData"] = {"createRequest": {"requestId": p["id"], "conferenceSolutionKey": {"type": "hangoutsMeet"}}}
     with LOCK:
         claim = store("claim_action", id=p["id"], kind=p["kind"], title=p["title"], payload=p)
@@ -221,6 +221,31 @@ def scheduled_start(s, now):
     return start
 
 
+def grupo_contactos(s):
+    return re.search(r"\bcon\s+(.+?)(?=\s+(?:ahora|ya|hoy|manana|a las?|durante|por)\b|[.!?]|$)", s)
+
+
+def nombres_contactos(s):
+    match = grupo_contactos(s)
+    if not match: return []
+    parts = re.split(r"\s+(?:y|e)\s+|,\s*(?:(?:y|e)\s+)?", match[1])
+    return [re.sub(r"^(?:con|a)\s+", "", p.strip()) for p in parts if p.strip()]
+
+
+def buscar_contactos(s, contacts):
+    group = grupo_contactos(s)
+    if not group:
+        found = [c for c in contacts if re.search(r"(?<!\w)" + re.escape(normalizar(c["alias"])) + r"(?!\w)", s)]
+        return (found, None) if len(found) == 1 else ([], "MESSAGE|0|INDICA UN CONTACTO")
+    aliases = {normalizar(c["alias"]): c for c in contacts}
+    names = [group[1]] if group[1] in aliases else nombres_contactos(s)
+    if len(names) > 2: return [], "MESSAGE|0|MAXIMO DOS CONTACTOS"
+    if not names or any(n not in aliases for n in names):
+        return [], "MESSAGE|0|REPETI CONTACTOS" if len(names) > 1 else "MESSAGE|0|INDICA UN CONTACTO"
+    found = list({aliases[n]["id"]: aliases[n] for n in names}.values())
+    return found, None
+
+
 def voice_calendar(text, request_id):
     """Use a saved contact and either an explicit schedule or an immediate Meet."""
     s = normalizar(text)
@@ -231,11 +256,9 @@ def voice_calendar(text, request_id):
     if not configured():
         return "MESSAGE|0|CONECTA GOOGLE WEB"
     contacts = store("contacts")["contacts"] if kind == "meet" else []
-    found = [c for c in contacts if re.search(r"(?<!\w)" + re.escape(normalizar(c["alias"])) + r"(?!\w)", s)]
-    if kind == "meet" and len(found) > 1:
-        return "MESSAGE|0|SOLO UN CONTACTO"
-    if kind == "meet" and len(found) != 1:
-        return "MESSAGE|0|INDICA UN CONTACTO"
+    found, contact_error = buscar_contactos(s, contacts) if kind == "meet" else ([], None)
+    if contact_error:
+        return contact_error
     immediate = kind == "meet" and bool(re.search(r"\b(ahora|ya|ahorita|en este momento|en este instante|inmediatamente)\b", s))
     if immediate and re.search(r"\b(no ahora|ahora no|no ya|ya no|manana|a las?)\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{4}\b", s):
         return "MESSAGE|0|INDICA UN HORARIO"
@@ -257,7 +280,7 @@ def voice_calendar(text, request_id):
     title = re.split(r"\b(?:hoy|mañana|manana|a las?)\b", title, flags=re.I)[0].strip(" .,:") or "Repaso de estudio"
     payload = {"id": request_id, "kind": kind, "title": title[:150], "duration": duration,
                "reminder_minutes": 0 if immediate or kind == "reminder" else 10,
-               "contact_ids": [found[0]["id"]] if found else []}
+               "contact_ids": [c["id"] for c in found]}
     if immediate:
         payload["immediate"] = True
     else:

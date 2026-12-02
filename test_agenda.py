@@ -140,7 +140,7 @@ class AgendaTests(unittest.TestCase):
     def test_immediate_requires_a_single_contact_and_clear_time(self):
         self.contacts.append({"id": "luli-id", "alias": "luli", "email": "luli@example.invalid", "name": "Luli"})
         for phrase in ["Crear un Meet ahora", "Crear un Meet ahora con desconocida",
-                       "Crear un Meet ahora con Ana y Luli", "Crear un Meet ahora con Ana mañana",
+                       "Crear un Meet ahora con Ana y desconocida", "Crear un Meet ahora con Ana mañana",
                        "Crear un Meet ahora con Ana a las 18", "Crear un Meet ahora no con Ana",
                        "Crear un Meet ahora con Ana durante cero minutos"]:
             with self.subTest(phrase=phrase), patch.object(a, "create_event") as create:
@@ -152,5 +152,27 @@ class AgendaTests(unittest.TestCase):
             with self.assertRaises(ValueError): a.validate_event({**self.event(), "immediate": value})
         with self.assertRaises(ValueError):
             a.validate_event({**self.event(), "kind": "reminder", "immediate": True})
+
+    def test_two_people_receive_one_conference(self):
+        self.contacts.append({"id":"luli-id","alias":"luli","email":"luli@example.invalid"})
+        for i, phrase in enumerate(["Crear un Meet ahora con Ana y Luli", "Crear una reunión con Ana y Luli mañana a las 18", "Crear un Meet con Ana y con Luli ahora", "Crear un Meet ahora con Ana, Luli"]):
+            with self.subTest(phrase=phrase), patch.object(a.requests,"post",return_value=SimpleNamespace(ok=True,json=lambda:{"hangoutLink":"https://example.invalid/meet"})) as send:
+                self.assertEqual(a.voice_calendar(phrase,f"{i:032x}"),"MESSAGE|0|MEET CREADO")
+                send.assert_called_once()
+                self.assertEqual(send.call_args.kwargs["json"]["attendees"],[{"email":"ana@example.invalid"},{"email":"luli@example.invalid"}])
+                self.assertEqual(send.call_args.kwargs["params"]["sendUpdates"],"all")
+
+    def test_missing_second_contact_never_sends_partial_invitation(self):
+        with patch.object(a,"create_event") as create:
+            self.assertEqual(a.voice_calendar("Crear Meet ahora con Ana y desconocida","b"*32),"MESSAGE|0|REPETI CONTACTOS")
+            create.assert_not_called()
+
+    def test_duplicate_and_overlapping_aliases(self):
+        self.contacts.append({"id":"ana-maria","alias":"ana maria","email":"am@example.invalid"})
+        with patch.object(a,"create_event") as create:
+            a.voice_calendar("Crear Meet ahora con Ana Maria","b"*32)
+            self.assertEqual(create.call_args.args[0]["contact_ids"],["ana-maria"])
+            a.voice_calendar("Crear Meet ahora con Ana y Ana","c"*32)
+            self.assertEqual(create.call_args.args[0]["contact_ids"],["ana-id"])
 
 if __name__ == "__main__": unittest.main()

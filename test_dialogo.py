@@ -104,5 +104,22 @@ class DialogueTests(unittest.TestCase):
         for phrase in ["No", "Sí, pero otro", "Sí, Bati", "Crear un Meet", "Hola", "Marian", "No es Marian", "Sí, cancelar"]:
             self.assertFalse(d.confirmar_contacto(phrase, "marian"), phrase)
 
+    def test_group_followups_and_name_confirmation(self):
+        self.contacts[:] = [{"id":"marian","alias":"marian","email":"m@example.invalid"},{"id":"bati","alias":"bati","email":"b@example.invalid"}]
+        with patch.object(d,"store",return_value={"contacts":self.contacts}):
+            self.assertEqual(self.say("Crear un Meet con Mariano y Bati"),"MESSAGE|0|QUISISTE MARIAN")
+            self.create.assert_not_called()
+            self.assertEqual(self.say("Sí, correcto"),"MESSAGE|0|AHORA O CUANDO")
+            self.assertEqual(self.say("Ahora"),"MESSAGE|0|MEET CREADO")
+            self.assertEqual(self.create.call_args.args[0]["contact_ids"],["marian","bati"])
+
+    def test_repeat_both_names_replaces_incomplete_group(self):
+        self.contacts.append({"id":"luli","alias":"luli","email":"l@example.invalid"})
+        with patch.object(d,"store",return_value={"contacts":self.contacts}):
+            self.assertEqual(self.say("Crear Meet ahora con Ana y desconocida"),"MESSAGE|0|REPETI LOS NOMBRES")
+            self.create.assert_not_called()
+            self.assertEqual(self.say("Ana y Luli"),"MESSAGE|0|MEET CREADO")
+            self.assertEqual(len(self.create.call_args.args[0]["contact_ids"]),2)
+
 
 if __name__ == "__main__": unittest.main()

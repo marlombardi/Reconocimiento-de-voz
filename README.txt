@@ -2,7 +2,7 @@ SERVIDOR DE VOZ PARA POMODORO ESP32-C3
 
 Recibe PCM firmado de 16 bits little-endian, mono, 16000 Hz, por POST /command.
 Transcribe en espanol con Faster-Whisper base/int8 e interpreta comandos.
-La version estudio-v7.5 incluye contexto de voz para estudio libre, recordatorios y Meet,
+La version estudio-v7.6 incluye contexto de voz para estudio libre, recordatorios y Meet,
 ademas de variantes como recordame, recuerdame, recordarme y crear recordatorio.
 Respuesta de texto: START|45|ANATOMIA, PAUSE|0|, RESUME|0|, RESET|0|,
 BREAK|10|, STATUS|0| o UNKNOWN|0|.
@@ -51,6 +51,15 @@ la OLED pregunta QUISISTE seguido del alias. Decir Si confirma ese contacto;
 Cancelar o No descarta el pedido. Nunca se selecciona por similitud sin confirmar.
 Confirmaciones naturales: Si, si; Si, correcto; Si, Marian; Si, ese; Claro que si;
 Confirmo. Una negacion, otro nombre o un comando adicional no confirma.
+REUNIONES CON DOS CONTACTOS
+"Crear un Meet ahora con Marian y Bati" invita a ambos al mismo evento y enlace.
+Tambien: "Crear una reunion con Marian y Bati manana a las 18". Ambos deben estar
+guardados en Contactos. Se aceptan separadores y/e/coma y hasta dos contactos.
+Si falta un nombre, se pide REPETI LOS NOMBRES y no se invita solo al reconocido.
+Una sugerencia de nombre parecido se confirma sin perder al otro participante.
+El dialogo AHORA O CUANDO conserva ambos invitados. Alias repetidos y correos
+repetidos no duplican destinatarios. Las pruebas usan Google simulado, sin enviar
+invitaciones reales; validar el reconocimiento real con el microfono.
 Mientras espera esta confirmacion, Whisper recibe contexto corto de respuestas
 afirmativas y negativas en lugar del contexto general de comandos de estudio.
 

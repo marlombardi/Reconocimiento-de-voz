@@ -4,7 +4,7 @@ import threading
 import time
 from difflib import SequenceMatcher
 
-from agenda import voice_calendar, store
+from agenda import voice_calendar, store, grupo_contactos, nombres_contactos
 from comandos import interpretar, normalizar, numero
 
 LOCK = threading.RLock()
@@ -13,6 +13,7 @@ TTL = 180
 CALENDARIO = r"\b(meet|mit|reunion|videollamada|recordatorios?|recordame|recordarme|recordar|recorda|recuerdame|recuerdeme|recuerda|acordame|avisame|agenda|agendar|agendame)\b"
 PREGUNTAS = {
     "MESSAGE|0|INDICA UN CONTACTO": ("contacto", "MESSAGE|0|CON QUIEN"),
+    "MESSAGE|0|REPETI CONTACTOS": ("contacto", "MESSAGE|0|REPETI LOS NOMBRES"),
     "MESSAGE|0|DECIME HOY O MANANA": ("fecha", "MESSAGE|0|QUE DIA"),
     "MESSAGE|0|DECIME A QUE HORA": ("hora", "MESSAGE|0|A QUE HORA"),
     "MESSAGE|0|USA HORA DE 24 H": ("hora", "MESSAGE|0|HORA DE 24 H"),
@@ -24,14 +25,20 @@ PREGUNTAS = {
 def sugerir_contacto(frase):
     s = normalizar(frase)
     if not re.search(r"\b(meet|mit|reunion|videollamada)\b", s): return None
-    match = re.search(r"\bcon\s+(.+?)(?=\s+(?:ahora|ya|hoy|manana|a las?|durante|por)\b|[.,!?]|$)", s)
+    match = grupo_contactos(s)
     if not match: return None
-    nombre = match[1].strip()
     contacts = store("contacts")["contacts"]
+    names = nombres_contactos(s)
+    if not names or len(names)>2: return None
+    aliases = {normalizar(c["alias"]) for c in contacts}
+    unknown = [n for n in names if n not in aliases]
+    if len(unknown) != 1: return None
+    nombre = unknown[0]
     scores = sorted([(SequenceMatcher(None, nombre, normalizar(c["alias"])).ratio(), normalizar(c["alias"])) for c in contacts], reverse=True)
     if not scores or scores[0][0] < 0.82 or (len(scores) > 1 and scores[0][0] - scores[1][0] < 0.08): return None
     alias = scores[0][1]
-    return s[:match.start(1)] + alias + s[match.end(1):], alias
+    corrected = [alias if n == nombre else n for n in names]
+    return s[:match.start(1)] + " y ".join(corrected) + s[match.end(1):], alias
 
 
 def completar(texto, etapa):
@@ -100,6 +107,11 @@ def interpretar_dialogo(texto, request_id):
                 respuesta = completar(texto, p["etapa"])
             if respuesta is None: return "MESSAGE|0|REPETI LA RESPUESTA"
             frase = p["frase"]
+            if p["etapa"] == "contacto":
+                group = grupo_contactos(normalizar(frase))
+                if group:
+                    frase = normalizar(frase)
+                    frase = frase[:group.start()] + frase[group.end():]
             if p["etapa"] == "hora":
                 frase = re.sub(r"\ba las?\s+\w+(?::\d{2})?(?:\s+y\s+(?:media|cuarto))?(?:\s+de la (?:manana|tarde|noche))?", "", normalizar(frase))
             if p["etapa"] == "fecha":
