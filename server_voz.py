@@ -11,6 +11,7 @@ from faster_whisper import WhisperModel
 from comandos import interpretar, normalizar
 from agenda import bp, voice_calendar, store, TZ
 from datetime import datetime
+from voz_groq import transcribir as transcribir_groq, VozNoDisponible
 
 TOKEN = os.environ.get("POMODORO_TOKEN", "")
 if len(TOKEN) < 32 or not TOKEN.isascii():
@@ -22,10 +23,10 @@ app.register_blueprint(bp)
 # Temporary, authenticated diagnostic. Never persist audio or transcriptions.
 ultima_voz = {}
 
-def recordar_diagnostico(frase, resultado, detalle=None):
+def recordar_diagnostico(frase, resultado, detalle=None, tiempos=None):
     global ultima_voz
     ultima_voz = {"captured_at": time.time(), "transcript": frase[:512],
-                  "result": resultado, "detail": detalle}
+                  "result": resultado, "detail": detalle, "timings_ms": tiempos}
 
 @app.before_request
 def autorizar():
@@ -47,9 +48,16 @@ def inesperado(exc):
     print(f"Solicitud fallo: {type(exc).__name__}", flush=True)
     return {"error": "No se pudo completar la operación; intentá desde la página"}, 503
 
-modelo = os.environ.get("WHISPER_MODEL_PATH") or "base"
-print("Cargando Whisper base, CPU int8, un hilo...", flush=True)
-model = WhisperModel(modelo, device="cpu", compute_type="int8", cpu_threads=1, num_workers=1)
+PROVEEDOR = os.environ.get("STT_PROVIDER", "local").strip().lower()
+if PROVEEDOR not in ("local", "groq"):
+    raise RuntimeError("STT_PROVIDER debe ser local o groq")
+model = None
+if PROVEEDOR == "local":
+    modelo = os.environ.get("WHISPER_MODEL_PATH") or "base"
+    print("Cargando Whisper base, CPU int8, un hilo...", flush=True)
+    model = WhisperModel(modelo, device="cpu", compute_type="int8", cpu_threads=1, num_workers=1)
+elif not os.environ.get("GROQ_API_KEY", "").strip():
+    raise RuntimeError("Configurar GROQ_API_KEY antes de activar Groq")
 print("Modelo listo. Pomodoro Nube.", flush=True)
 
 
@@ -60,7 +68,7 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7"}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.1", "speech_provider": PROVEEDOR}
 
 
 @app.get("/command/last")
@@ -88,20 +96,11 @@ def command():
     audio *= min(8.0, 0.7 / pico)
     frase = ""
     try:
-        segmentos, _ = model.transcribe(
-            audio, language="es", beam_size=2,
-            condition_on_previous_text=False, vad_filter=False,
-            initial_prompt=("Asistente de estudio en español de Argentina. "
-                            "Estudiar Anatomía 45 minutos. Pausar. Reanudar. Reiniciar contador. "
-                            "Iniciar estudio de Anatomía. Estudio libre de Fisiología. "
-                            "Finalizar estudio. Cuánto tiempo llevo. "
-                            "Descansar diez minutos. Cuánto estudié hoy. "
-                            "Recordame repasar Anatomía mañana a las 18. "
-                            "Recuérdame estudiar Fisiología hoy a las veinte. "
-                            "Crear un recordatorio para repasar Farmacología mañana a las 19. "
-                            "Agendar un repaso. Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
-        )
-        frase = " ".join(s.text.strip() for s in segmentos).strip()
+        if PROVEEDOR == "groq":
+            frase = transcribir_groq(audio)
+        else:
+            frase = transcribir_local(audio)
+        fin_transcripcion = time.monotonic()
         rid = request.headers.get("X-Request-Id", "")
         if not re.fullmatch(r"[a-f0-9]{32,64}", rid):
             rid = secrets.token_hex(16)
@@ -110,9 +109,17 @@ def command():
             ms = store("summary", day=datetime.now(TZ).date().isoformat())["today"]["ms"]
             resultado = f"MESSAGE|0|HOY {int(ms)//60000} MIN"
         resultado = resultado or interpretar(frase)
-        recordar_diagnostico(frase, resultado)
-        print(f"PCM {len(datos)} bytes, {time.monotonic()-inicio:.2f} s -> {resultado}", flush=True)
+        fin_comando = time.monotonic()
+        tiempos = {"transcription": round((fin_transcripcion-inicio)*1000),
+                   "command": round((fin_comando-fin_transcripcion)*1000),
+                   "total": round((fin_comando-inicio)*1000)}
+        recordar_diagnostico(frase, resultado, tiempos=tiempos)
+        print(f"PCM {len(datos)} bytes, {PROVEEDOR}, STT {tiempos['transcription']} ms, comando {tiempos['command']} ms -> {resultado}", flush=True)
         return texto(resultado)
+    except VozNoDisponible as exc:
+        recordar_diagnostico("", "MESSAGE|0|VOZ NO DISPONIBLE", str(exc))
+        print(f"Servicio de voz no disponible: {exc}", flush=True)
+        return texto("MESSAGE|0|VOZ NO DISPONIBLE")
     except ValueError as exc:
         recordar_diagnostico(frase, "MESSAGE|0|REVISAR PAGINA WEB", str(exc)[:240])
         print(f"Comando no ejecutado: {type(exc).__name__}", flush=True)
@@ -121,6 +128,25 @@ def command():
         recordar_diagnostico(frase, "ERROR|0|TRANSCRIPCION", type(exc).__name__)
         print(f"Transcripcion fallo: {type(exc).__name__}", flush=True)
         return texto("ERROR|0|TRANSCRIPCION", 500)
+
+
+def transcribir_local(audio):
+    segmentos, _ = model.transcribe(
+            audio, language="es", beam_size=2,
+            condition_on_previous_text=False, vad_filter=False,
+            initial_prompt=("Asistente de estudio en español de Argentina. "
+                            "Estudiar Anatomía 45 minutos. Pausar. Reanudar. Reiniciar contador. "
+                            "Voy a estudiar Anatomía una hora. Media hora de Fisiología quiero estudiar. "
+                            "Estudiar Salud Pública durante una hora y media. "
+                            "Iniciar estudio de Anatomía. Estudio libre de Fisiología. "
+                            "Finalizar estudio. Cuánto tiempo llevo. "
+                            "Descansar diez minutos. Cuánto estudié hoy. "
+                            "Recordame repasar Anatomía mañana a las 18. "
+                            "Recuérdame estudiar Fisiología hoy a las veinte. "
+                            "Crear un recordatorio para repasar Farmacología mañana a las 19. "
+                            "Agendar un repaso. Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
+        )
+    return " ".join(s.text.strip() for s in segmentos).strip()
 
 
 if __name__ == "__main__":
