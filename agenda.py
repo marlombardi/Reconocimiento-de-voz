@@ -14,7 +14,7 @@ from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import Flow
 from flask import Blueprint, request, redirect, jsonify
-from comandos import normalizar
+from comandos import normalizar, extraer_duracion
 
 bp = Blueprint("agenda", __name__)
 TZ = ZoneInfo("America/Buenos_Aires")
@@ -109,10 +109,13 @@ def validate_event(p):
     if kind not in ("meet", "reminder"):
         raise ValueError("Tipo de evento inválido")
     title = str(p.get("title", "")).strip()
-    start = datetime.fromisoformat(str(p.get("start", "")))
+    immediate = p.get("immediate", False)
+    if type(immediate) is not bool or immediate and kind != "meet":
+        raise ValueError("Inicio inmediato inválido")
+    start = datetime.now(TZ) if immediate else datetime.fromisoformat(str(p.get("start", "")))
     duration = p.get("duration", 45)
     reminder = p.get("reminder_minutes", 10)
-    if not title or len(title) > 150 or start.tzinfo is None or start <= datetime.now(TZ):
+    if not title or len(title) > 150 or start.tzinfo is None or (not immediate and start <= datetime.now(TZ)):
         raise ValueError("Indicá título, fecha y hora futura")
     if type(duration) is not int or not 1 <= duration <= 240 or type(reminder) is not int or not 0 <= reminder <= 40320:
         raise ValueError("Duración o aviso inválido")
@@ -123,8 +126,11 @@ def validate_event(p):
     selected = [c for c in contacts if c["id"] in ids]
     if len(selected) != len(ids) or kind == "meet" and not selected:
         raise ValueError("Elegí un contacto de tu agenda")
-    return {"id": p["id"], "kind": kind, "title": title, "start": start.isoformat(), "duration": duration,
-            "reminder_minutes": reminder, "contact_ids": ids}, selected
+    result = {"id": p["id"], "kind": kind, "title": title, "start": start.isoformat(), "duration": duration,
+              "reminder_minutes": reminder, "contact_ids": ids}
+    if immediate:
+        result["immediate"] = True
+    return result, selected
 
 def event_result(event):
     entries = event.get("conferenceData", {}).get("entryPoints", [])
@@ -147,7 +153,14 @@ def create_event(raw):
         claim = store("claim_action", id=p["id"], kind=p["kind"], title=p["title"], payload=p)
         old = claim["action"]
         if not claim["created"]:
-            if json.loads(old["payload"]) != p:
+            previous = json.loads(old["payload"])
+            current = p
+            if previous.get("immediate") is True and p.get("immediate") is True:
+                # "Now" is evaluated again on retry. Compare the intent while
+                # preserving the original stored date and invitation ID.
+                previous = {k: v for k, v in previous.items() if k != "start"}
+                current = {k: v for k, v in p.items() if k != "start"}
+            if previous != current:
                 raise ValueError("El ID corresponde a otra solicitud")
             if old["status"] == "created":
                 return json.loads(old["result"])
@@ -174,20 +187,8 @@ def create_event(raw):
 def create():
     return jsonify(create_event(request.get_json()))
 
-def voice_calendar(text, request_id):
-    """Constrained grammar: no inferred person, date, or time."""
-    s = normalizar(text)
-    reminder_words = r"recordatorios?|recordame|recordarme|recordar|recorda|recuerdame|recuerdeme|recuerda|acordame|avisame|agenda|agendar|agendame"
-    kind = "meet" if re.search(r"\b(meet|mit|reunion|videollamada)\b", s) else "reminder" if re.search(r"\b(" + reminder_words + r")\b", s) else None
-    if not kind:
-        return None
-    if not configured():
-        return "MESSAGE|0|CONECTA GOOGLE WEB"
-    contacts = store("contacts")["contacts"] if kind == "meet" else []
-    found = [c for c in contacts if re.search(r"(?<!\w)" + re.escape(normalizar(c["alias"])) + r"(?!\w)", s)]
-    if kind == "meet" and len(found) != 1:
-        return "MESSAGE|0|INDICA UN CONTACTO"
-    now = datetime.now(TZ)
+def scheduled_start(s, now):
+    """Return an explicit scheduled time or a request for missing details."""
     if re.search(r"\bhoy\b", s):
         day = now.date()
     elif re.search(r"(?<!de la )(?<!por la )\bmanana\b", s):
@@ -217,11 +218,47 @@ def voice_calendar(text, request_id):
         start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=TZ)
     except ValueError:
         return "MESSAGE|0|HORA INVALIDA"
-    duration = re.search(r"(?:durante|por)\s+(\d{1,3})\s+minutos?", s)
+    return start
+
+
+def voice_calendar(text, request_id):
+    """Use a saved contact and either an explicit schedule or an immediate Meet."""
+    s = normalizar(text)
+    reminder_words = r"recordatorios?|recordame|recordarme|recordar|recorda|recuerdame|recuerdeme|recuerda|acordame|avisame|agenda|agendar|agendame"
+    kind = "meet" if re.search(r"\b(meet|mit|reunion|videollamada)\b", s) else "reminder" if re.search(r"\b(" + reminder_words + r")\b", s) else None
+    if not kind:
+        return None
+    if not configured():
+        return "MESSAGE|0|CONECTA GOOGLE WEB"
+    contacts = store("contacts")["contacts"] if kind == "meet" else []
+    found = [c for c in contacts if re.search(r"(?<!\w)" + re.escape(normalizar(c["alias"])) + r"(?!\w)", s)]
+    if kind == "meet" and len(found) != 1:
+        return "MESSAGE|0|INDICA UN CONTACTO"
+    immediate = kind == "meet" and bool(re.search(r"\b(ahora|ya|ahorita|en este momento|en este instante|inmediatamente)\b", s))
+    if immediate and re.search(r"\b(no ahora|ahora no|no ya|ya no|manana|a las?)\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{4}\b", s):
+        return "MESSAGE|0|INDICA UN HORARIO"
+    start = None if immediate else scheduled_start(s, datetime.now(TZ))
+    if isinstance(start, str):
+        return start
+    duration = 45 if kind == "meet" else 15
+    clause = re.search(r"\b(?:durante|por)\s+(?!la\b|el\b|favor\b)(.+)", s)
+    if clause:
+        try:
+            duration, _ = extraer_duracion(clause[1])
+        except ValueError:
+            duration = None
+        if duration is None or not 1 <= duration <= 240:
+            return "MESSAGE|0|DURACION INVALIDA"
     reminder_verb = next((m for m in re.finditer(r"\w+", text) if re.fullmatch(reminder_words, normalizar(m[0]))), None)
     title = "Sesión de estudio" if kind == "meet" else text[reminder_verb.end():].strip() if reminder_verb else text
     title = re.sub(r"^(?:de|para|que)\s+", "", title, flags=re.I)
     title = re.split(r"\b(?:hoy|mañana|manana|a las?)\b", title, flags=re.I)[0].strip(" .,:") or "Repaso de estudio"
-    create_event({"id": request_id, "kind": kind, "title": title[:150], "start": start.isoformat(), "duration": int(duration[1]) if duration else 45 if kind == "meet" else 15,
-                  "reminder_minutes": 10 if kind == "meet" else 0, "contact_ids": [found[0]["id"]] if found else []})
+    payload = {"id": request_id, "kind": kind, "title": title[:150], "duration": duration,
+               "reminder_minutes": 0 if immediate or kind == "reminder" else 10,
+               "contact_ids": [found[0]["id"]] if found else []}
+    if immediate:
+        payload["immediate"] = True
+    else:
+        payload["start"] = start.isoformat()
+    create_event(payload)
     return "MESSAGE|0|" + ("MEET CREADO" if kind == "meet" else "RECORDATORIO CREADO")

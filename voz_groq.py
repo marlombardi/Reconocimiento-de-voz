@@ -31,7 +31,7 @@ def transcribir(audio: np.ndarray) -> str:
                   "response_format": "json", "temperature": "0",
                   "prompt": "Anatomía, Fisiología, Farmacología, Histología, Bioquímica. "
                             "Estudiar una hora y media. Iniciar estudio. Pausar. Reanudar. "
-                            "Finalizar estudio. Reiniciar contador. Recordame repasar. Crear un Meet."},
+                            "Finalizar estudio. Reiniciar contador. Recordame repasar. Crear un Meet ahora con Ana."},
             timeout=(5, 25),
         )
         if response.status_code != 200:

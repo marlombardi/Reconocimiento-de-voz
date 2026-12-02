@@ -2,7 +2,7 @@ SERVIDOR DE VOZ PARA POMODORO ESP32-C3
 
 Recibe PCM firmado de 16 bits little-endian, mono, 16000 Hz, por POST /command.
 Transcribe en espanol con Faster-Whisper base/int8 e interpreta comandos.
-La version estudio-v7.1 incluye contexto de voz para estudio libre, recordatorios y Meet,
+La version estudio-v7.2 incluye contexto de voz para estudio libre, recordatorios y Meet,
 ademas de variantes como recordame, recuerdame, recordarme y crear recordatorio.
 Respuesta de texto: START|45|ANATOMIA, PAUSE|0|, RESUME|0|, RESET|0|,
 BREAK|10|, STATUS|0| o UNKNOWN|0|.
@@ -20,6 +20,19 @@ Los limites actuales son 1..180 minutos de estudio y 1..60 de descanso.
 Una duracion cero, fuera de rango o ambigua no inicia una sesion libre.
 Los nuevos comandos FREE y STOP requieren firmware V7; no cambian el formato
 de los segmentos de estudio ni borran el historial de versiones anteriores.
+
+MEET INMEDIATO
+"Crea un Meet ahora con Ana", "Cree un Meet con Ana ahora", "Hacer un Meet ya
+con Ana" o "Crear una reunion en este momento con Ana" usan la hora actual del
+servidor en America/Buenos_Aires. Ana debe ser un alias unico de la agenda web.
+Se crea el enlace de Meet y se solicita enviar la invitacion al correo guardado.
+Duracion predeterminada: 45 minutos. Se puede indicar "durante media hora",
+"por una hora" o "durante 30 minutos" (1..240 min).
+La OLED responde MEET CREADO. Los enlaces estan en Agenda de la pagina.
+No abre la videollamada ni conecta automaticamente a la otra persona.
+Sin contacto, con varios contactos o con horarios contradictorios no se envia.
+Repetir el mismo ID no duplica la invitacion ni cambia la hora inicial guardada.
+Los eventos programados siguen exigiendo una fecha y hora futura explicitas.
 
 DESPLIEGUE
 Dockerfile incluye el modelo en la imagen. Gunicorn usa un proceso y dos hilos;

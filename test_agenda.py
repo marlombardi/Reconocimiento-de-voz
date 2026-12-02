@@ -94,4 +94,63 @@ class AgendaTests(unittest.TestCase):
             self.assertEqual(a.voice_calendar("Recordame repasar a las ocho de la mañana", "e"*32), "MESSAGE|0|DECIME HOY O MANANA")
             create.assert_not_called()
 
+    def test_meet_now_creates_conference_and_invites_saved_contact(self):
+        moment = datetime(2030, 1, 2, 23, 59, 50, tzinfo=a.TZ)
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None): return moment.astimezone(tz)
+        for index, (phrase, duration) in enumerate([
+            ("Creá un Meet ahora con Ana", 45),
+            ("Cree un Meet con Ana ahora", 45),
+            ("Ahora creame un Meet con Ana", 45),
+            ("Hacer un Meet ya con Ana", 45),
+            ("Crear una reunión en este momento con Ana", 45),
+            ("Crear un Meet ahora con Ana durante una hora", 60),
+            ("Creá un Meet con Ana durante media hora ahora", 30),
+            ("Crear un Meet ahora con Ana por favor", 45),
+        ]):
+            with self.subTest(phrase=phrase), patch.object(a, "datetime", Clock), patch.object(a.requests, "post", return_value=SimpleNamespace(ok=True, json=lambda: {"hangoutLink": "https://example.invalid/meet"})) as send:
+                rid = f"{index:032x}"
+                self.assertEqual(a.voice_calendar(phrase, rid), "MESSAGE|0|MEET CREADO")
+                send.assert_called_once()
+                args = send.call_args.kwargs
+                self.assertEqual(args["params"], {"conferenceDataVersion": 1, "sendUpdates": "all"})
+                body = args["json"]
+                self.assertEqual(body["attendees"], [{"email": "ana@example.invalid"}])
+                self.assertEqual(body["conferenceData"]["createRequest"]["requestId"], rid)
+                self.assertEqual(datetime.fromisoformat(body["start"]["dateTime"]), moment)
+                self.assertEqual(datetime.fromisoformat(body["end"]["dateTime"]), moment + timedelta(minutes=duration))
+                self.assertEqual(body["reminders"]["overrides"], [{"method": "popup", "minutes": 0}])
+
+    def test_immediate_retry_does_not_send_another_invitation(self):
+        moment = datetime(2030, 1, 2, 18, 0, tzinfo=a.TZ)
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None): return moment.astimezone(tz)
+        payload = self.event(); payload.pop("start"); payload["immediate"] = True
+        with patch.object(a, "datetime", Clock), patch.object(a.requests, "post", return_value=SimpleNamespace(ok=True, json=lambda: {"hangoutLink": "https://example.invalid/meet"})) as send:
+            result = a.create_event(payload)
+            moment += timedelta(minutes=5)
+            self.assertEqual(a.create_event(payload), result)
+            send.assert_called_once()
+            import json
+            self.assertEqual(json.loads(self.rows[payload["id"]]["payload"])["start"], "2030-01-02T18:00:00-03:00")
+            with self.assertRaises(ValueError): a.create_event({**payload, "duration": 60})
+
+    def test_immediate_requires_a_single_contact_and_clear_time(self):
+        self.contacts.append({"id": "luli-id", "alias": "luli", "email": "luli@example.invalid", "name": "Luli"})
+        for phrase in ["Crear un Meet ahora", "Crear un Meet ahora con desconocida",
+                       "Crear un Meet ahora con Ana y Luli", "Crear un Meet ahora con Ana mañana",
+                       "Crear un Meet ahora con Ana a las 18", "Crear un Meet ahora no con Ana",
+                       "Crear un Meet ahora con Ana durante cero minutos"]:
+            with self.subTest(phrase=phrase), patch.object(a, "create_event") as create:
+                self.assertTrue(a.voice_calendar(phrase, "b"*32).startswith("MESSAGE|0|"))
+                create.assert_not_called()
+
+    def test_immediate_flag_is_explicit_and_only_for_meet(self):
+        for value in ["true", 1, None]:
+            with self.assertRaises(ValueError): a.validate_event({**self.event(), "immediate": value})
+        with self.assertRaises(ValueError):
+            a.validate_event({**self.event(), "kind": "reminder", "immediate": True})
+
 if __name__ == "__main__": unittest.main()

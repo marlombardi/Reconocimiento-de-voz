@@ -68,7 +68,7 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.1", "speech_provider": PROVEEDOR}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.2", "speech_provider": PROVEEDOR}
 
 
 @app.get("/command/last")
@@ -144,7 +144,8 @@ def transcribir_local(audio):
                             "Recordame repasar Anatomía mañana a las 18. "
                             "Recuérdame estudiar Fisiología hoy a las veinte. "
                             "Crear un recordatorio para repasar Farmacología mañana a las 19. "
-                            "Agendar un repaso. Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
+                            "Agendar un repaso. Crear un Meet ahora con Ana. "
+                            "Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
         )
     return " ".join(s.text.strip() for s in segmentos).strip()
 
