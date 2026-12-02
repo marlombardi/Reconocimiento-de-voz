@@ -98,5 +98,11 @@ class DialogueTests(unittest.TestCase):
             self.assertEqual(self.say("Ahora"), "MESSAGE|0|MEET CREADO")
             self.assertEqual(self.create.call_args.args[0]["contact_ids"], ["marian"])
 
+    def test_natural_confirmation_and_negative_replies(self):
+        for phrase in ["Sí.", "Sí, sí.", "Sí, correcto.", "Sí, Marian", "Sí, ese", "Claro que sí", "Confirmo", "Sí por favor"]:
+            self.assertTrue(d.confirmar_contacto(phrase, "marian"), phrase)
+        for phrase in ["No", "Sí, pero otro", "Sí, Bati", "Crear un Meet", "Hola", "Marian", "No es Marian", "Sí, cancelar"]:
+            self.assertFalse(d.confirmar_contacto(phrase, "marian"), phrase)
+
 
 if __name__ == "__main__": unittest.main()

@@ -12,7 +12,7 @@ from comandos import interpretar, normalizar
 from agenda import bp, voice_calendar, store, TZ
 from datetime import datetime
 from voz_groq import transcribir as transcribir_groq, VozNoDisponible
-from dialogo import interpretar_dialogo
+from dialogo import interpretar_dialogo, contexto_voz
 
 TOKEN = os.environ.get("POMODORO_TOKEN", "")
 if len(TOKEN) < 32 or not TOKEN.isascii():
@@ -82,7 +82,7 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.4", "speech_provider": PROVEEDOR}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.5", "speech_provider": PROVEEDOR}
 
 
 @app.get("/command/last")
@@ -148,7 +148,7 @@ def transcribir_local(audio):
     segmentos, _ = model.transcribe(
             audio, language="es", beam_size=2,
             condition_on_previous_text=False, vad_filter=False,
-            initial_prompt=("Asistente de estudio en español de Argentina. "
+            initial_prompt=contexto_voz() or ("Asistente de estudio en español de Argentina. "
                             "Estudiar Anatomía 45 minutos. Pausar. Reanudar. Reiniciar contador. "
                             "Voy a estudiar Anatomía una hora. Media hora de Fisiología quiero estudiar. "
                             "Estudiar Salud Pública durante una hora y media. "

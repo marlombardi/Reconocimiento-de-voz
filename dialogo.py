@@ -53,6 +53,25 @@ def completar(texto, etapa):
     return None
 
 
+def confirmar_contacto(texto, alias):
+    s = re.sub(r"[^a-z0-9 ]", " ", normalizar(texto))
+    s = re.sub(r"\s+", " ", s).strip()
+    if re.search(r"\b(no|cancelar|cancela|cancelalo|otro|otra|pero)\b", s): return False
+    # Accept natural affirmative replies, while requiring every remaining word
+    # to belong to the confirmation or to the proposed contact's exact alias.
+    if not re.search(r"\b(si|correcto|correcta|exacto|exactamente|confirmo|afirmativo|dale)\b", s): return False
+    s = re.sub(r"\b" + re.escape(normalizar(alias)) + r"\b", " ", s) if alias else s
+    permitted = {"si", "correcto", "correcta", "exacto", "exactamente", "confirmo", "afirmativo", "dale", "claro", "que", "ese", "esa", "es", "el", "la", "contacto", "nombre", "por", "favor", "gracias"}
+    return all(word in permitted for word in s.split())
+
+
+def contexto_voz():
+    with LOCK:
+        if pendiente and time.monotonic() - pendiente["created"] <= TTL and pendiente["etapa"] == "confirmar_contacto":
+            return "Confirmación de un contacto de la agenda. Sí. Sí, correcto. Sí, ese. Confirmo. No. Cancelar."
+    return ""
+
+
 def interpretar_dialogo(texto, request_id):
     global pendiente
     s = normalizar(texto).strip(" .,!¿?¡")
@@ -74,7 +93,7 @@ def interpretar_dialogo(texto, request_id):
                 return None
             p = pendiente
             if p["etapa"] == "confirmar_contacto":
-                if not re.fullmatch(r"si|si correcto|correcto|exacto|confirmo|dale", s):
+                if not confirmar_contacto(texto, p.get("alias", "")):
                     return "MESSAGE|0|DECIME SI O CANCELAR"
                 respuesta = ""
             else:
@@ -103,6 +122,7 @@ def interpretar_dialogo(texto, request_id):
                     etapa, mensaje = "confirmar_contacto", "MESSAGE|0|QUISISTE " + alias.upper()[:18]
             if etapa == "fecha" and re.search(r"\b(meet|mit|reunion|videollamada)\b", normalizar(frase)):
                 mensaje = "MESSAGE|0|AHORA O CUANDO"
-            pendiente = {"frase": frase, "rid": rid, "created": created, "etapa": etapa}
+            pendiente = {"frase": frase, "rid": rid, "created": created, "etapa": etapa,
+                         "alias": alias if etapa == "confirmar_contacto" else ""}
             return mensaje
         return result

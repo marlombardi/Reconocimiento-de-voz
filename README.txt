@@ -2,7 +2,7 @@ SERVIDOR DE VOZ PARA POMODORO ESP32-C3
 
 Recibe PCM firmado de 16 bits little-endian, mono, 16000 Hz, por POST /command.
 Transcribe en espanol con Faster-Whisper base/int8 e interpreta comandos.
-La version estudio-v7.4 incluye contexto de voz para estudio libre, recordatorios y Meet,
+La version estudio-v7.5 incluye contexto de voz para estudio libre, recordatorios y Meet,
 ademas de variantes como recordame, recuerdame, recordarme y crear recordatorio.
 Respuesta de texto: START|45|ANATOMIA, PAUSE|0|, RESUME|0|, RESET|0|,
 BREAK|10|, STATUS|0| o UNKNOWN|0|.
@@ -49,6 +49,10 @@ Whisper local recibe los alias de Contactos como contexto (cache de 60 segundos,
 sin correos). Si un nombre no coincide pero hay una unica sugerencia cercana,
 la OLED pregunta QUISISTE seguido del alias. Decir Si confirma ese contacto;
 Cancelar o No descarta el pedido. Nunca se selecciona por similitud sin confirmar.
+Confirmaciones naturales: Si, si; Si, correcto; Si, Marian; Si, ese; Claro que si;
+Confirmo. Una negacion, otro nombre o un comando adicional no confirma.
+Mientras espera esta confirmacion, Whisper recibe contexto corto de respuestas
+afirmativas y negativas en lugar del contexto general de comandos de estudio.
 
 DESPLIEGUE
 Dockerfile incluye el modelo en la imagen. Gunicorn usa un proceso y dos hilos;
