@@ -82,7 +82,7 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.6", "speech_provider": PROVEEDOR}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.7", "speech_provider": PROVEEDOR}
 
 
 @app.get("/command/last")

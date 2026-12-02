@@ -2,7 +2,7 @@ SERVIDOR DE VOZ PARA POMODORO ESP32-C3
 
 Recibe PCM firmado de 16 bits little-endian, mono, 16000 Hz, por POST /command.
 Transcribe en espanol con Faster-Whisper base/int8 e interpreta comandos.
-La version estudio-v7.6 incluye contexto de voz para estudio libre, recordatorios y Meet,
+La version estudio-v7.7 incluye contexto de voz para estudio libre, recordatorios y Meet,
 ademas de variantes como recordame, recuerdame, recordarme y crear recordatorio.
 Respuesta de texto: START|45|ANATOMIA, PAUSE|0|, RESUME|0|, RESET|0|,
 BREAK|10|, STATUS|0| o UNKNOWN|0|.
@@ -90,6 +90,13 @@ No se guardan audios ni transcripciones en archivos o en los logs.
 Render termina TLS/HTTPS; el proceso escucha en 0.0.0.0 y el puerto PORT.
 
 LIMITES DE LA PRUEBA
+Cancelacion desde la pagina: POST /api/calendar/cancel requiere autenticacion
+del dispositivo y un ID de actividad conocido. Elimina el evento en primary;
+para Meet solicita avisar a todos los invitados (sendUpdates=all). Un resultado
+incierto se registra como cancel_uncertain para revisar/reintentar sin crear otro
+evento. Quitar una actividad de la pagina es una operacion separada de Sites.
+Pruebas de cancelacion sin Google real: python -m unittest -v test_cancelar
+
 El plan gratuito puede suspenderse al quedar inactivo. El primer pedido
 necesita despertar el servicio y cargar el modelo. Medir memoria y latencia
 en el servidor real antes de dar por terminada la migracion.

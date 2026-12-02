@@ -187,6 +187,40 @@ def create_event(raw):
 def create():
     return jsonify(create_event(request.get_json()))
 
+
+def cancel_event(event_id):
+    if not isinstance(event_id, str) or not re.fullmatch(r"[a-f0-9]{32,64}", event_id):
+        raise ValueError("ID de evento inválido")
+    with LOCK:
+        action = store("get_action", id=event_id).get("action")
+        if not action:
+            raise ValueError("La actividad no existe en esta agenda")
+        if action["status"] == "cancelled":
+            return {"message": "El evento ya estaba cancelado en Google Calendar."}
+        if action["status"] not in ("created", "uncertain", "cancel_uncertain"):
+            raise ValueError("Revisá el estado del evento antes de cancelarlo")
+        c = credentials()
+        old_result = json.loads(action.get("result") or "{}")
+        try:
+            r = requests.delete("https://www.googleapis.com/calendar/v3/calendars/primary/events/" + event_id,
+                                headers={"Authorization": "Bearer " + c.token},
+                                params={"sendUpdates": "all" if action["kind"] == "meet" else "none"}, timeout=20)
+            if r.status_code not in (200, 204, 404, 410):
+                raise ValueError("Google rechazó la cancelación. Revisá tu autorización")
+        except requests.RequestException:
+            store("update_action", id=event_id, status="cancel_uncertain", result={**old_result, "error": "No se confirmó la cancelación; revisá Google Calendar"})
+            raise ValueError("No se confirmó la cancelación. Revisá Google Calendar antes de continuar") from None
+        result = {k: v for k, v in old_result.items() if k != "error"}
+        result["message"] = "Evento cancelado en Google Calendar."
+        store("update_action", id=event_id, status="cancelled", result=result)
+        return result
+
+
+@bp.post("/api/calendar/cancel")
+def cancel():
+    payload = request.get_json(silent=True) or {}
+    return jsonify(cancel_event(payload.get("id")))
+
 def scheduled_start(s, now):
     """Return an explicit scheduled time or a request for missing details."""
     if re.search(r"\bhoy\b", s):
