@@ -2,8 +2,9 @@
 import re
 import threading
 import time
+from difflib import SequenceMatcher
 
-from agenda import voice_calendar
+from agenda import voice_calendar, store
 from comandos import interpretar, normalizar, numero
 
 LOCK = threading.RLock()
@@ -18,6 +19,19 @@ PREGUNTAS = {
     "MESSAGE|0|HORA INVALIDA": ("hora", "MESSAGE|0|A QUE HORA"),
     "MESSAGE|0|FECHA INVALIDA": ("fecha", "MESSAGE|0|QUE DIA"),
 }
+
+
+def sugerir_contacto(frase):
+    s = normalizar(frase)
+    if not re.search(r"\b(meet|mit|reunion|videollamada)\b", s): return None
+    match = re.search(r"\bcon\s+(.+?)(?=\s+(?:ahora|ya|hoy|manana|a las?|durante|por)\b|[.,!?]|$)", s)
+    if not match: return None
+    nombre = match[1].strip()
+    contacts = store("contacts")["contacts"]
+    scores = sorted([(SequenceMatcher(None, nombre, normalizar(c["alias"])).ratio(), normalizar(c["alias"])) for c in contacts], reverse=True)
+    if not scores or scores[0][0] < 0.82 or (len(scores) > 1 and scores[0][0] - scores[1][0] < 0.08): return None
+    alias = scores[0][1]
+    return s[:match.start(1)] + alias + s[match.end(1):], alias
 
 
 def completar(texto, etapa):
@@ -59,7 +73,12 @@ def interpretar_dialogo(texto, request_id):
                 pendiente = None
                 return None
             p = pendiente
-            respuesta = completar(texto, p["etapa"])
+            if p["etapa"] == "confirmar_contacto":
+                if not re.fullmatch(r"si|si correcto|correcto|exacto|confirmo|dale", s):
+                    return "MESSAGE|0|DECIME SI O CANCELAR"
+                respuesta = ""
+            else:
+                respuesta = completar(texto, p["etapa"])
             if respuesta is None: return "MESSAGE|0|REPETI LA RESPUESTA"
             frase = p["frase"]
             if p["etapa"] == "hora":
@@ -77,6 +96,11 @@ def interpretar_dialogo(texto, request_id):
         pregunta = PREGUNTAS.get(result)
         if pregunta:
             etapa, mensaje = pregunta
+            if etapa == "contacto":
+                sugerencia = sugerir_contacto(frase)
+                if sugerencia:
+                    frase, alias = sugerencia
+                    etapa, mensaje = "confirmar_contacto", "MESSAGE|0|QUISISTE " + alias.upper()[:18]
             if etapa == "fecha" and re.search(r"\b(meet|mit|reunion|videollamada)\b", normalizar(frase)):
                 mensaje = "MESSAGE|0|AHORA O CUANDO"
             pendiente = {"frase": frase, "rid": rid, "created": created, "etapa": etapa}

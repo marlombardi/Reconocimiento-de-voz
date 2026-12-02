@@ -23,6 +23,19 @@ app.config["MAX_CONTENT_LENGTH"] = 400_000
 app.register_blueprint(bp)
 # Temporary, authenticated diagnostic. Never persist audio or transcriptions.
 ultima_voz = {}
+contexto_contactos = {"until": 0, "text": ""}
+
+
+def nombres_para_voz():
+    if time.monotonic() >= contexto_contactos["until"]:
+        try:
+            contacts = store("contacts")["contacts"]
+            names = [re.sub(r"[^\w -]", "", str(c["alias"]))[:40] for c in contacts[:20]]
+            contexto_contactos["text"] = " Contactos de la agenda: " + ", ".join(names) + "." if names else ""
+        except Exception:
+            contexto_contactos["text"] = ""
+        contexto_contactos["until"] = time.monotonic() + 60
+    return contexto_contactos["text"]
 
 def recordar_diagnostico(frase, resultado, detalle=None, tiempos=None):
     global ultima_voz
@@ -69,7 +82,7 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.3", "speech_provider": PROVEEDOR}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.4", "speech_provider": PROVEEDOR}
 
 
 @app.get("/command/last")
@@ -147,7 +160,7 @@ def transcribir_local(audio):
                             "Crear un recordatorio para repasar Farmacología mañana a las 19. "
                             "Ahora. Mañana a las 18. Con Ana. Cancelar. "
                             "Agendar un repaso. Crear un Meet ahora con Ana. "
-                            "Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
+                            "Crear un Meet con Ana mañana a las 18 durante 45 minutos." + nombres_para_voz()),
         )
     return " ".join(s.text.strip() for s in segmentos).strip()
 

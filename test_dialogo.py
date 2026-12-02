@@ -88,5 +88,15 @@ class DialogueTests(unittest.TestCase):
             self.assertIsNone(self.say("Pausar"))
         self.create.assert_not_called()
 
+    def test_reported_mariano_requires_confirmation(self):
+        self.contacts[:] = [{"id": "marian", "alias": "marian", "email": "marian@example.invalid"}]
+        with patch.object(d, "store", return_value={"contacts": self.contacts}):
+            self.assertEqual(self.say("Crear un Meet con Mariano"), "MESSAGE|0|QUISISTE MARIAN")
+            self.create.assert_not_called()
+            self.assertEqual(self.say("Sí"), "MESSAGE|0|AHORA O CUANDO")
+            self.create.assert_not_called()
+            self.assertEqual(self.say("Ahora"), "MESSAGE|0|MEET CREADO")
+            self.assertEqual(self.create.call_args.args[0]["contact_ids"], ["marian"])
+
 
 if __name__ == "__main__": unittest.main()

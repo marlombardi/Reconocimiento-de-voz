@@ -19,7 +19,7 @@ class Control:
         return iter([SimpleNamespace(text=self.frase)]), None
 
 cliente = s.app.test_client()
-assert cliente.get("/health").json["version"] == "estudio-v7.3"
+assert cliente.get("/health").json["version"] == "estudio-v7.4"
 assert cliente.get("/command/last").status_code == 401
 assert cliente.post("/command", data=bytes(32000)).status_code == 401
 assert cliente.post("/command", headers={"X-Device-Token": "incorrecta"}, data=bytes(32000)).status_code == 401
