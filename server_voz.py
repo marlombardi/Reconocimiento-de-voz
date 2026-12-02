@@ -12,6 +12,7 @@ from comandos import interpretar, normalizar
 from agenda import bp, voice_calendar, store, TZ
 from datetime import datetime
 from voz_groq import transcribir as transcribir_groq, VozNoDisponible
+from dialogo import interpretar_dialogo
 
 TOKEN = os.environ.get("POMODORO_TOKEN", "")
 if len(TOKEN) < 32 or not TOKEN.isascii():
@@ -68,7 +69,7 @@ def texto(cuerpo, estado=200):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.2", "speech_provider": PROVEEDOR}
+    return {"ok": True, "service": "pomodoro-voz", "version": "estudio-v7.3", "speech_provider": PROVEEDOR}
 
 
 @app.get("/command/last")
@@ -104,7 +105,7 @@ def command():
         rid = request.headers.get("X-Request-Id", "")
         if not re.fullmatch(r"[a-f0-9]{32,64}", rid):
             rid = secrets.token_hex(16)
-        resultado = voice_calendar(frase, rid)
+        resultado = interpretar_dialogo(frase, rid)
         if resultado is None and re.search(r"cuanto.*(?:estudie|estudiado).*hoy", normalizar(frase)):
             ms = store("summary", day=datetime.now(TZ).date().isoformat())["today"]["ms"]
             resultado = f"MESSAGE|0|HOY {int(ms)//60000} MIN"
@@ -144,6 +145,7 @@ def transcribir_local(audio):
                             "Recordame repasar Anatomía mañana a las 18. "
                             "Recuérdame estudiar Fisiología hoy a las veinte. "
                             "Crear un recordatorio para repasar Farmacología mañana a las 19. "
+                            "Ahora. Mañana a las 18. Con Ana. Cancelar. "
                             "Agendar un repaso. Crear un Meet ahora con Ana. "
                             "Crear un Meet con Ana mañana a las 18 durante 45 minutos."),
         )

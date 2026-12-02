@@ -232,6 +232,8 @@ def voice_calendar(text, request_id):
         return "MESSAGE|0|CONECTA GOOGLE WEB"
     contacts = store("contacts")["contacts"] if kind == "meet" else []
     found = [c for c in contacts if re.search(r"(?<!\w)" + re.escape(normalizar(c["alias"])) + r"(?!\w)", s)]
+    if kind == "meet" and len(found) > 1:
+        return "MESSAGE|0|SOLO UN CONTACTO"
     if kind == "meet" and len(found) != 1:
         return "MESSAGE|0|INDICA UN CONTACTO"
     immediate = kind == "meet" and bool(re.search(r"\b(ahora|ya|ahorita|en este momento|en este instante|inmediatamente)\b", s))

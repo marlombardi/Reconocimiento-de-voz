@@ -19,7 +19,7 @@ class Control:
         return iter([SimpleNamespace(text=self.frase)]), None
 
 cliente = s.app.test_client()
-assert cliente.get("/health").json["version"] == "estudio-v7.2"
+assert cliente.get("/health").json["version"] == "estudio-v7.3"
 assert cliente.get("/command/last").status_code == 401
 assert cliente.post("/command", data=bytes(32000)).status_code == 401
 assert cliente.post("/command", headers={"X-Device-Token": "incorrecta"}, data=bytes(32000)).status_code == 401
@@ -65,6 +65,15 @@ try:
         assert diagnostic.json["timings_ms"]["total"] >= 0
     with patch.object(s.time, "time", return_value=s.ultima_voz["captured_at"] + 601):
         assert cliente.get("/command/last", headers=headers).json == {"available": False}
+    import agenda
+    with patch.object(agenda, "configured", return_value=True), patch.object(agenda, "store", return_value={"contacts": [{"id": "ana", "alias": "ana", "email": "ana@example.invalid"}]}), patch.object(agenda, "create_event") as crear:
+        control.frase = "Crear un Meet con Ana"
+        assert post(pcm.tobytes()).text == "MESSAGE|0|AHORA O CUANDO"
+        crear.assert_not_called()
+        control.frase = "Ahora"
+        assert post(pcm.tobytes()).text == "MESSAGE|0|MEET CREADO"
+        crear.assert_called_once()
+        assert crear.call_args.args[0]["immediate"] is True
     with patch.object(s, "PROVEEDOR", "groq"), patch.object(s, "transcribir_groq", return_value="Una hora de Anatomía quiero estudiar") as groq:
         assert post(pcm.tobytes()).text == "START|60|ANATOMIA"
         groq.assert_called_once()
